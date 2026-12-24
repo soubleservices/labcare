@@ -1,0 +1,154 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath(schoolId, userId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/members/$(userId);
+    }
+
+    function isMember(schoolId) {
+      return signedIn()
+        && exists(memberPath(schoolId, request.auth.uid))
+        && get(memberPath(schoolId, request.auth.uid)).data.status == 'active';
+    }
+
+    function role(schoolId) {
+      return get(memberPath(schoolId, request.auth.uid)).data.role;
+    }
+
+    function isAdmin(schoolId) {
+      return isMember(schoolId) && role(schoolId) == 'administrator';
+    }
+
+    function canOperate(schoolId) {
+      return isMember(schoolId)
+        && role(schoolId) in ['administrator', 'lab_manager', 'staff'];
+    }
+
+    function tenantRecord(schoolId) {
+      return request.resource.data.schoolId == schoolId
+        && request.resource.data.createdBy == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /schools/{schoolId} {
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid;
+      allow read: if isMember(schoolId)
+        || (signedIn() && resource.data.createdBy == request.auth.uid);
+      allow update: if isAdmin(schoolId)
+        && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if false;
+
+      match /labs/{labId} {
+        allow read: if isMember(schoolId);
+        allow create: if (isAdmin(schoolId) && tenantRecord(schoolId))
+          || (signedIn()
+            && get(/databases/$(database)/documents/schools/$(schoolId)).data.createdBy == request.auth.uid
+            && request.resource.data.schoolId == schoolId
+            && request.resource.data.createdBy == request.auth.uid);
+        allow update: if isAdmin(schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.createdBy == resource.data.createdBy;
+        allow delete: if false;
+      }
+
+      match /members/{memberId} {
+        allow read: if isMember(schoolId)
+          || (signedIn() && request.auth.uid == memberId);
+        allow create: if (isAdmin(schoolId)
+            && request.resource.data.schoolId == schoolId
+            && request.resource.data.status == 'invited')
+          || (signedIn()
+            && request.auth.uid == memberId
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.role == 'administrator'
+            && request.resource.data.status == 'active'
+            && request.resource.data.createdBy == request.auth.uid
+            && get(/databases/$(database)/documents/schools/$(schoolId)).data.createdBy == request.auth.uid);
+        allow update: if isAdmin(schoolId)
+          && request.auth.uid != memberId
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.userId == resource.data.userId;
+        allow delete: if false;
+      }
+
+      match /inventory/{itemId} {
+        allow read: if isMember(schoolId);
+        allow create: if canOperate(schoolId) && tenantRecord(schoolId)
+          && request.resource.data.quantity is int
+          && request.resource.data.quantity >= 0
+          && request.resource.data.minimumThreshold is int
+          && request.resource.data.minimumThreshold >= 0;
+        allow update: if canOperate(schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.quantity is int
+          && request.resource.data.quantity >= 0
+          && request.resource.data.minimumThreshold is int
+          && request.resource.data.minimumThreshold >= 0;
+        allow delete: if isAdmin(schoolId);
+      }
+
+      match /movements/{movementId} {
+        allow read: if isMember(schoolId);
+        allow create: if canOperate(schoolId) && tenantRecord(schoolId)
+          && request.resource.data.quantity is int
+          && request.resource.data.quantity > 0;
+        allow update: if canOperate(schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.createdBy == resource.data.createdBy;
+        allow delete: if false;
+      }
+
+      match /consumables/{consumableId} {
+        allow read: if isMember(schoolId);
+        allow create: if canOperate(schoolId) && tenantRecord(schoolId)
+          && request.resource.data.quantity is int
+          && request.resource.data.quantity >= 0
+          && request.resource.data.minimumThreshold is int
+          && request.resource.data.minimumThreshold >= 0;
+        allow update: if canOperate(schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.quantity is int
+          && request.resource.data.quantity >= 0
+          && request.resource.data.minimumThreshold is int
+          && request.resource.data.minimumThreshold >= 0;
+        allow delete: if isAdmin(schoolId);
+      }
+
+      match /{collectionName}/{recordId} {
+        allow read: if collectionName in ['consumableUsage', 'consumableRestocks', 'maintenance', 'auditLogs']
+          && isMember(schoolId);
+        allow create: if collectionName in ['consumableUsage', 'consumableRestocks', 'maintenance', 'auditLogs']
+          && canOperate(schoolId)
+          && tenantRecord(schoolId);
+        allow update: if collectionName == 'maintenance'
+          && canOperate(schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.createdBy == resource.data.createdBy;
+        allow delete: if false;
+      }
+
+      match /categories/{categoryId} {
+        allow read: if isMember(schoolId);
+        allow create: if isAdmin(schoolId) && tenantRecord(schoolId);
+        allow update, delete: if isAdmin(schoolId);
+      }
+
+      match /storageLocations/{locationId} {
+        allow read: if isMember(schoolId);
+        allow create: if isAdmin(schoolId) && tenantRecord(schoolId);
+        allow update, delete: if isAdmin(schoolId);
+      }
+    }
+  }
+}

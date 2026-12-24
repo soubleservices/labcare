@@ -1,0 +1,69 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+:root {
+  --sidebar: #13102A;
+  --sidebar-hover: #211B3B;
+  --primary: #6B4EFF;
+  --primary-hover: #593CEB;
+  --primary-light: #EDE9FF;
+  --background: #F6F7FB;
+  --surface: #FFFFFF;
+  --surface-secondary: #F9F8FE;
+  --text-primary: #1B1930;
+  --text-secondary: #77758B;
+  --text-tertiary: #A4A1B2;
+  --border: #E8E6F0;
+  --success: #16866A;
+  --success-bg: #E7F6EF;
+  --warning: #D88A1D;
+  --warning-bg: #FFF5E4;
+  --danger: #D84C5A;
+  --danger-bg: #FDECEF;
+  --info: #4387D8;
+  --info-bg: #EAF3FF;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  background-color: var(--background);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-tertiary);
+}
+
+.sidebar-width {
+  width: 248px;
+  min-width: 248px;
+}
+
+@media (max-width: 1024px) {
+  .sidebar-width {
+    width: 76px;
+    min-width: 76px;
+  }
+}
