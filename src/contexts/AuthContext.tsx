@@ -36,7 +36,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const localGuestMode = import.meta.env.DEV && import.meta.env.VITE_GUEST_MODE === 'true';
+const localGuestMode = import.meta.env.VITE_GUEST_MODE === 'true';
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
@@ -160,8 +160,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function enterLocalDemo() {
-    if (!import.meta.env.DEV || import.meta.env.VITE_GUEST_MODE !== 'true') {
-      throw new Error('Local guest mode is only available when enabled in development.');
+    if (import.meta.env.VITE_GUEST_MODE !== 'true') {
+      throw new Error('Guest mode is only available when VITE_GUEST_MODE is true.');
     }
 
     const now = Timestamp.now();

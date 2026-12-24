@@ -3,7 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { DEMO_SCHOOL_ID } from '../../lib/demo-data';
 
-const localGuestMode = import.meta.env.DEV && import.meta.env.VITE_GUEST_MODE === 'true';
+const localGuestMode = import.meta.env.VITE_GUEST_MODE === 'true';
 
 export function ProtectedRoute({ children, requiresWorkspace = false }: { children: React.ReactNode; requiresWorkspace?: boolean }) {
   const { currentUser, currentMember, currentSchoolId, loading } = useAuth();

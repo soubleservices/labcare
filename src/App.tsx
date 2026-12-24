@@ -18,7 +18,7 @@ const Team = lazy(() => import('./pages/Team').then(module => ({ default: module
 const Settings = lazy(() => import('./pages/Settings').then(module => ({ default: module.Settings })));
 const EquipmentDetails = lazy(() => import('./pages/EquipmentDetails').then(module => ({ default: module.EquipmentDetails })));
 
-const guestMode = import.meta.env.DEV && import.meta.env.VITE_GUEST_MODE === 'true';
+const guestMode = import.meta.env.VITE_GUEST_MODE === 'true';
 
 function GuestEntry() {
   const { loading, enterLocalDemo } = useAuth();
