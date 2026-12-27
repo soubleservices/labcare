@@ -5,6 +5,7 @@ import {
   signOut,
   sendPasswordResetEmail,
   sendEmailVerification,
+  getIdToken,
   reload,
   signInAnonymously,
   updateProfile,
@@ -250,6 +251,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await reload(user);
     if (needsEmailVerification(user)) return false;
 
+    await getIdToken(user, true);
     await syncUser(user);
     return true;
   }

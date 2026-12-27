@@ -283,6 +283,9 @@ export function Login() {
 
           {awaitingVerification ? (
             <div className="rounded-xl border border-[#E8E6F0] bg-white p-5">
+              <div aria-hidden="true" className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EEEAFE] text-[#6B4EFF]">
+                <Mail size={26} strokeWidth={1.8} />
+              </div>
               <h2 className="text-xl font-bold text-[#1B1930]">Verify your email</h2>
               <p className="mt-2 text-sm leading-6 text-[#77758B]" role="status">
                 {verificationMessage || `Verify ${currentUser?.email || email} to continue. Check your inbox and spam folder, or resend the verification email below.`}

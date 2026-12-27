@@ -21,7 +21,7 @@ Firestore and Storage security rules are in `firestore.rules` and `storage.rules
 firebase deploy --only firestore:rules,storage
 ```
 
-The rules enforce active school membership, role-based writes, tenant scoping, non-negative quantities, and image-only uploads below 5 MB. Validate them against the target Firebase project and emulator before production deployment.
+The rules require verified email claims for school and Storage access (unverified users can only access their own user profile), and enforce active school membership, role-based writes, tenant scoping, non-negative quantities, and image-only uploads below 5 MB. Validate them against the target Firebase project and emulator before production deployment.
 
 ## Available modules
 
