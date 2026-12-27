@@ -203,6 +203,7 @@ export interface UserProfile {
   uid: string;
   email: string;
   displayName: string;
+  schoolId?: string;
   photoURL?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;

@@ -4,6 +4,8 @@ import {
   createUserWithEmailAndPassword,
   signOut,
   sendPasswordResetEmail,
+  sendEmailVerification,
+  reload,
   signInAnonymously,
   updateProfile,
   GoogleAuthProvider,
@@ -11,7 +13,7 @@ import {
   onAuthStateChanged,
 } from 'firebase/auth';
 import type { User } from 'firebase/auth';
-import { doc, setDoc, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, where } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import type { UserProfile, Member, UserRole } from '../types';
 import { DEMO_SCHOOL_ID } from '../lib/demo-data';
@@ -22,9 +24,12 @@ interface AuthContextType {
   currentMember: Member | null;
   currentSchoolId: string | null;
   currentRole: UserRole | null;
+  emailVerified: boolean;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, name: string) => Promise<void>;
+  resendVerification: (email: string, password: string) => Promise<boolean>;
+  refreshEmailVerification: () => Promise<boolean>;
   signInWithGoogle: () => Promise<void>;
   signInDemo: () => Promise<void>;
   enterLocalDemo: () => Promise<void>;
@@ -50,35 +55,91 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentMember, setCurrentMember] = useState<Member | null>(null);
   const [currentSchoolId, setCurrentSchoolId] = useState<string | null>(localGuestMode ? DEMO_SCHOOL_ID : null);
   const [currentRole, setCurrentRole] = useState<UserRole | null>(localGuestMode ? 'viewer' : null);
+  const [emailVerified, setEmailVerified] = useState(true);
   const [loading, setLoading] = useState(!localGuestMode);
 
   useEffect(() => {
     if (localGuestMode) return;
 
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      if (user) {
-        const profileRef = doc(db, 'users', user.uid);
-        const snap = await getDoc(profileRef);
-        if (snap.exists()) {
-          setUserProfile(snap.data() as UserProfile);
-        }
-        // Load saved school preference
-        const savedSchool = localStorage.getItem(`labcare_school_${user.uid}`);
-        if (savedSchool) {
-          setCurrentSchoolId(savedSchool);
-          await loadMember(user.uid, savedSchool);
-        }
-      } else {
-        setUserProfile(null);
-        setCurrentMember(null);
-        setCurrentSchoolId(null);
-        setCurrentRole(null);
-      }
-      setLoading(false);
+    const unsub = onAuthStateChanged(auth, (user) => {
+      void syncUser(user).catch((error: unknown) => {
+        console.error('Failed to restore the signed-in user workspace.', error);
+        setLoading(false);
+      });
     });
     return unsub;
   }, []);
+
+  function needsEmailVerification(user: User) {
+    return user.providerData.some(provider => provider.providerId === 'password') && !user.emailVerified;
+  }
+
+  function clearWorkspaceState() {
+    setUserProfile(null);
+    setCurrentMember(null);
+    setCurrentSchoolId(null);
+    setCurrentRole(null);
+  }
+
+  async function syncUser(user: User | null) {
+    setLoading(true);
+    setCurrentUser(user);
+
+    if (!user) {
+      clearWorkspaceState();
+      setEmailVerified(true);
+      setLoading(false);
+      return;
+    }
+
+    const requiresVerification = needsEmailVerification(user);
+    setEmailVerified(!requiresVerification);
+    if (requiresVerification) {
+      clearWorkspaceState();
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const profileRef = doc(db, 'users', user.uid);
+      const profileSnapshot = await getDoc(profileRef);
+      const profile = profileSnapshot.exists() ? profileSnapshot.data() as UserProfile : null;
+      if (profile) setUserProfile(profile);
+
+      let schoolId = profile?.schoolId || localStorage.getItem(`labcare_school_${user.uid}`);
+      if (!schoolId) {
+        const ownedSchools = await getDocs(query(
+          collection(db, 'schools'),
+          where('createdBy', '==', user.uid),
+        ));
+        const ownedSchool = ownedSchools.docs[0];
+        if (ownedSchool) schoolId = ownedSchool.id;
+      }
+
+      if (schoolId) {
+        localStorage.setItem(`labcare_school_${user.uid}`, schoolId);
+        setCurrentSchoolId(schoolId);
+        await loadMember(user.uid, schoolId);
+        await setDoc(profileRef, { schoolId, updatedAt: serverTimestamp() }, { merge: true });
+        setUserProfile(current => current ? { ...current, schoolId } : current);
+      } else {
+        setCurrentSchoolId(null);
+        setCurrentMember(null);
+        setCurrentRole(null);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const verificationActionSettings = {
+    url: `${window.location.origin}/login?verified=1`,
+    handleCodeInApp: false,
+  };
+
+  async function sendVerificationEmail(user: User) {
+    await sendEmailVerification(user, verificationActionSettings);
+  }
 
   async function loadMember(userId: string, schoolId: string) {
     if (schoolId === DEMO_SCHOOL_ID) {
@@ -117,20 +178,80 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signIn(email: string, password: string) {
-    await signInWithEmailAndPassword(auth, email, password);
+    setLoading(true);
+    try {
+      const { user } = await signInWithEmailAndPassword(auth, email, password);
+      await reload(user);
+      if (needsEmailVerification(user)) {
+        await signOut(auth);
+        const error = new Error('Verify your email address before signing in.');
+        Object.assign(error, { code: 'auth/email-not-verified' });
+        throw error;
+      }
+      await syncUser(user);
+    } catch (error) {
+      if (auth.currentUser && needsEmailVerification(auth.currentUser)) {
+        await signOut(auth);
+      }
+      setLoading(false);
+      throw error;
+    }
   }
 
   async function signUp(email: string, password: string, name: string) {
     const { user } = await createUserWithEmailAndPassword(auth, email, password);
-    await updateProfile(user, { displayName: name });
-    await setDoc(doc(db, 'users', user.uid), {
-      uid: user.uid,
-      email: user.email,
-      displayName: name,
-      photoURL: null,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await updateProfile(user, { displayName: name });
+      await setDoc(doc(db, 'users', user.uid), {
+        uid: user.uid,
+        email: user.email,
+        displayName: name,
+        photoURL: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      await syncUser(user);
+      throw error;
+    }
+
+    try {
+      await sendVerificationEmail(user);
+    } catch {
+      await syncUser(user);
+      const error = new Error('The account was created, but the verification email could not be sent.');
+      Object.assign(error, { code: 'auth/verification-email-send-failed' });
+      throw error;
+    }
+
+    await syncUser(user);
+  }
+
+  async function resendVerification(email: string, password: string) {
+    let user = auth.currentUser;
+    if (!user || user.email?.toLowerCase() !== email.toLowerCase()) {
+      user = (await signInWithEmailAndPassword(auth, email, password)).user;
+    }
+
+    await reload(user);
+    if (!needsEmailVerification(user)) {
+      await syncUser(user);
+      return true;
+    }
+
+    await sendVerificationEmail(user);
+    return false;
+  }
+
+  async function refreshEmailVerification() {
+    const user = auth.currentUser;
+    if (!user) return false;
+
+    await reload(user);
+    if (needsEmailVerification(user)) return false;
+
+    await syncUser(user);
+    return true;
   }
 
   async function signInWithGoogle() {
@@ -148,6 +269,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updatedAt: serverTimestamp(),
       });
     }
+    await syncUser(user);
   }
 
   async function signInDemo() {
@@ -185,9 +307,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function logOut() {
-    if (currentUser) {
-      localStorage.removeItem(`labcare_school_${currentUser.uid}`);
-    }
     await signOut(auth);
     setCurrentMember(null);
     setCurrentSchoolId(null);
@@ -204,6 +323,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCurrentRole(null);
     if (currentUser) {
       localStorage.setItem(`labcare_school_${currentUser.uid}`, schoolId);
+      await setDoc(doc(db, 'users', currentUser.uid), {
+        schoolId,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      setUserProfile(profile => profile ? { ...profile, schoolId } : profile);
       await loadMember(currentUser.uid, schoolId);
     }
   }
@@ -220,9 +344,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     currentMember,
     currentSchoolId,
     currentRole,
+    emailVerified,
     loading,
     signIn,
     signUp,
+    resendVerification,
+    refreshEmailVerification,
     signInWithGoogle,
     signInDemo,
     enterLocalDemo,

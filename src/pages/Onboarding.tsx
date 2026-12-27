@@ -113,6 +113,7 @@ export function Onboarding() {
         uid: userId,
         email: currentUser.email,
         displayName,
+        schoolId,
         updatedAt: serverTimestamp(),
       }, { merge: true });
 

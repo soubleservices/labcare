@@ -6,7 +6,7 @@ LabCare is a responsive laboratory inventory and operations app built with React
 
 1. Install dependencies with `npm install`.
 2. Copy `.env.example` to `.env` and set the Firebase web app configuration values. These are client configuration values, not service-account credentials.
-3. Enable Email/Password and Anonymous sign-in in Firebase Authentication. Enable Google sign-in only if it is configured for the project. Anonymous sign-in is used only for the read-only sample workspace.
+3. Enable Email/Password and Anonymous sign-in in Firebase Authentication. Add your deployed site domain under **Authentication → Settings → Authorized domains**. Enable Google sign-in only if it is configured for the project. Email/password accounts must verify their email before accessing the workspace; Firebase sends the verification link and the app continues after verification. Anonymous sign-in is used only for the read-only sample workspace.
 4. Run `npm run dev`.
 
 For temporary guest access, set `VITE_GUEST_MODE=true`. In Netlify, set it under **Site configuration → Environment variables** and redeploy. This opens the bundled, read-only sample workspace; anyone who can visit the site can access this sample data. To restore normal login, set `VITE_GUEST_MODE=false` (or remove it) and redeploy. Firebase client configuration also has a fallback for the configured project, so the Netlify environment variables are optional unless you want to override it.

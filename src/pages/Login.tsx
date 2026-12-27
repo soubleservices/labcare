@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Mail, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,9 +16,52 @@ export function Login() {
   const [demoLoading, setDemoLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [authError, setAuthError] = useState('');
+  const [verificationPending, setVerificationPending] = useState(false);
+  const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationMessage, setVerificationMessage] = useState('');
 
-  const { signIn, signUp, signInWithGoogle, signInDemo, resetPassword } = useAuth();
+  const {
+    currentUser,
+    emailVerified,
+    signIn,
+    signUp,
+    resendVerification,
+    refreshEmailVerification,
+    signInWithGoogle,
+    signInDemo,
+    resetPassword,
+    logOut,
+  } = useAuth();
   const navigate = useNavigate();
+  const awaitingVerification = verificationPending || (!!currentUser && !emailVerified);
+
+  useEffect(() => {
+    if (!verificationPending || !currentUser || !emailVerified) return;
+    navigate('/dashboard', { replace: true });
+  }, [currentUser, emailVerified, navigate, verificationPending]);
+
+  useEffect(() => {
+    if (!awaitingVerification || !currentUser || emailVerified) return;
+
+    let checking = false;
+    const checkVerification = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        if (await refreshEmailVerification()) {
+          setVerificationPending(false);
+          navigate('/dashboard', { replace: true });
+        }
+      } catch (error) {
+        console.error('Could not refresh email verification status.', error);
+      } finally {
+        checking = false;
+      }
+    };
+
+    const interval = window.setInterval(() => { void checkVerification(); }, 3000);
+    return () => window.clearInterval(interval);
+  }, [awaitingVerification, currentUser, emailVerified, navigate, refreshEmailVerification]);
 
   function validate() {
     const e: Record<string, string> = {};
@@ -40,7 +83,8 @@ export function Login() {
     try {
       if (creatingAccount) {
         await signUp(email, password, name.trim());
-        navigate('/onboarding');
+        setVerificationPending(true);
+        setVerificationMessage(`We sent a verification link to ${email}. Check your inbox and spam folder. This page will continue automatically after you verify.`);
       } else {
         await signIn(email, password);
         navigate('/dashboard');
@@ -55,11 +99,63 @@ export function Login() {
         setAuthError('Incorrect email or password. Please try again.');
       } else if (code === 'auth/too-many-requests') {
         setAuthError('Too many attempts. Please wait a moment before trying again.');
+      } else if (code === 'auth/email-not-verified') {
+        setVerificationPending(true);
+        setVerificationMessage(`Verify ${email} before signing in. Check your inbox and spam folder, or resend the verification email below.`);
+        setAuthError('');
+      } else if (code === 'auth/verification-email-send-failed') {
+        setVerificationPending(true);
+        setVerificationMessage(`Your account was created, but we could not send the verification email to ${email}. Check your inbox/spam, then try resending below.`);
+        setAuthError('If resending also fails, check that this app domain is authorized in Firebase Authentication.');
       } else {
         setAuthError('Sign in failed. Please check your credentials and try again.');
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    const verificationEmail = email || currentUser?.email || '';
+    if (!verificationEmail || (!currentUser && !password)) {
+      setVerificationMessage('Enter the account email and password on the sign-in form, then try resending.');
+      setVerificationPending(false);
+      return;
+    }
+
+    setVerificationBusy(true);
+    setAuthError('');
+    try {
+      const verified = await resendVerification(verificationEmail, password);
+      if (verified) {
+        setVerificationPending(false);
+        navigate('/dashboard', { replace: true });
+      } else {
+        setVerificationMessage(`A new verification link was sent to ${verificationEmail}. Check your inbox and spam folder.`);
+      }
+    } catch (error: unknown) {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        ? String(error.code)
+        : '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        setAuthError('Enter the correct password for this account to resend the verification email.');
+        setVerificationPending(false);
+      } else {
+        setAuthError('Could not resend the verification email. Please check your credentials and try again.');
+      }
+    } finally {
+      setVerificationBusy(false);
+    }
+  }
+
+  async function handleBackToSignIn() {
+    try {
+      if (currentUser && !emailVerified) await logOut();
+      setVerificationPending(false);
+      setVerificationMessage('');
+      setAuthError('');
+    } catch {
+      setAuthError('Could not return to sign in. Please reload the page and try again.');
     }
   }
 
@@ -185,6 +281,27 @@ export function Login() {
             <p className="text-[#A4A1B2] text-[10px] tracking-widest uppercase -mt-2">by <a href="https://souel.in" target="_blank" rel="noopener noreferrer" className="hover:text-[#6B4EFF] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[#6B4EFF]">Souel</a></p>
           </div>
 
+          {awaitingVerification ? (
+            <div className="rounded-xl border border-[#E8E6F0] bg-white p-5">
+              <h2 className="text-xl font-bold text-[#1B1930]">Verify your email</h2>
+              <p className="mt-2 text-sm leading-6 text-[#77758B]" role="status">
+                {verificationMessage || `Verify ${currentUser?.email || email} to continue. Check your inbox and spam folder, or resend the verification email below.`}
+              </p>
+              {authError && <p className="mt-3 text-sm text-[#D84C5A]" role="alert">{authError}</p>}
+              <div className="mt-5 flex flex-col gap-2">
+                <Button type="button" variant="primary" fullWidth loading={verificationBusy} onClick={handleResendVerification}>
+                  Resend verification email
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => { void handleBackToSignIn(); }}
+                  className="py-2 text-sm font-medium text-[#6B4EFF] hover:text-[#593CEB]"
+                >
+                  Back to sign in
+                </button>
+              </div>
+            </div>
+          ) : <>
           <h2 className="text-2xl font-bold text-[#1B1930] mb-1">{creatingAccount ? 'Create your account' : 'Sign in'}</h2>
           <p className="text-sm text-[#77758B] mb-7">{creatingAccount ? 'Start by creating an administrator account for your school.' : 'Access your laboratory workspace'}</p>
 
@@ -281,6 +398,7 @@ export function Login() {
             and{' '}
             <a href="#" className="underline underline-offset-2">Privacy Policy</a>.
           </p>
+          </>}
         </div>
       </div>
     </div>

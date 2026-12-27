@@ -6,7 +6,7 @@ import { DEMO_SCHOOL_ID } from '../../lib/demo-data';
 const localGuestMode = import.meta.env.VITE_GUEST_MODE === 'true';
 
 export function ProtectedRoute({ children, requiresWorkspace = false }: { children: React.ReactNode; requiresWorkspace?: boolean }) {
-  const { currentUser, currentMember, currentSchoolId, loading } = useAuth();
+  const { currentUser, currentMember, currentSchoolId, emailVerified, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -27,6 +27,10 @@ export function ProtectedRoute({ children, requiresWorkspace = false }: { childr
   }
 
   if (!currentUser && !(localGuestMode && currentSchoolId === DEMO_SCHOOL_ID)) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (currentUser && !emailVerified) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
