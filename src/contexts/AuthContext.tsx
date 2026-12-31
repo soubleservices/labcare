@@ -26,6 +26,7 @@ interface AuthContextType {
   currentSchoolId: string | null;
   currentRole: UserRole | null;
   emailVerified: boolean;
+  workspaceError: string | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, name: string) => Promise<void>;
@@ -57,6 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentSchoolId, setCurrentSchoolId] = useState<string | null>(localGuestMode ? DEMO_SCHOOL_ID : null);
   const [currentRole, setCurrentRole] = useState<UserRole | null>(localGuestMode ? 'viewer' : null);
   const [emailVerified, setEmailVerified] = useState(true);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!localGuestMode);
 
   useEffect(() => {
@@ -65,6 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsub = onAuthStateChanged(auth, (user) => {
       void syncUser(user).catch((error: unknown) => {
         console.error('Failed to restore the signed-in user workspace.', error);
+        setWorkspaceError('Could not load your workspace. Check your connection or Firebase access, then reload.');
         setLoading(false);
       });
     });
@@ -84,6 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function syncUser(user: User | null) {
     setLoading(true);
+    setWorkspaceError(null);
     setCurrentUser(user);
 
     if (!user) {
@@ -107,23 +111,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const profile = profileSnapshot.exists() ? profileSnapshot.data() as UserProfile : null;
       if (profile) setUserProfile(profile);
 
-      let schoolId = profile?.schoolId || localStorage.getItem(`labcare_school_${user.uid}`);
+      const savedSchoolIds = [
+        profile?.schoolId,
+        localStorage.getItem(`labcare_school_${user.uid}`) || undefined,
+      ].filter((schoolId): schoolId is string => Boolean(schoolId));
+
+      let schoolId: string | null = null;
+      for (const savedSchoolId of [...new Set(savedSchoolIds)]) {
+        const member = await loadMember(user.uid, savedSchoolId);
+        if (member?.status === 'active') {
+          schoolId = savedSchoolId;
+          break;
+        }
+      }
+
       if (!schoolId) {
         const ownedSchools = await getDocs(query(
           collection(db, 'schools'),
           where('createdBy', '==', user.uid),
         ));
-        const ownedSchool = ownedSchools.docs[0];
-        if (ownedSchool) schoolId = ownedSchool.id;
+
+        for (const ownedSchool of ownedSchools.docs) {
+          const member = await loadMember(user.uid, ownedSchool.id);
+          if (member?.status === 'active') {
+            schoolId = ownedSchool.id;
+            break;
+          }
+
+          if (!member) {
+            const now = serverTimestamp();
+            await setDoc(doc(db, 'schools', ownedSchool.id, 'members', user.uid), {
+              id: user.uid,
+              schoolId: ownedSchool.id,
+              userId: user.uid,
+              name: user.displayName || user.email || 'Administrator',
+              email: user.email || '',
+              role: 'administrator',
+              status: 'active',
+              joinedAt: now,
+              createdAt: now,
+              updatedAt: now,
+              createdBy: user.uid,
+            });
+            schoolId = ownedSchool.id;
+            await loadMember(user.uid, schoolId);
+            break;
+          }
+        }
       }
 
       if (schoolId) {
         localStorage.setItem(`labcare_school_${user.uid}`, schoolId);
         setCurrentSchoolId(schoolId);
-        await loadMember(user.uid, schoolId);
         await setDoc(profileRef, { schoolId, updatedAt: serverTimestamp() }, { merge: true });
         setUserProfile(current => current ? { ...current, schoolId } : current);
       } else {
+        localStorage.removeItem(`labcare_school_${user.uid}`);
         setCurrentSchoolId(null);
         setCurrentMember(null);
         setCurrentRole(null);
@@ -142,7 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await sendEmailVerification(user, verificationActionSettings);
   }
 
-  async function loadMember(userId: string, schoolId: string) {
+  async function loadMember(userId: string, schoolId: string): Promise<Member | null> {
     if (schoolId === DEMO_SCHOOL_ID) {
       const now = Timestamp.now();
       const demoMember: Member = {
@@ -159,23 +202,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
       setCurrentMember(demoMember);
       setCurrentRole('viewer');
-      return;
+      return demoMember;
     }
 
-    try {
-      const memberRef = doc(db, 'schools', schoolId, 'members', userId);
-      const snap = await getDoc(memberRef);
-      if (snap.exists()) {
-        const member = snap.data() as Member;
-        setCurrentMember(member);
-        setCurrentRole(member.role);
-      } else {
-        setCurrentMember(null);
-        setCurrentRole(null);
-      }
-    } catch {
-      // Not a member of this school
+    const memberRef = doc(db, 'schools', schoolId, 'members', userId);
+    const snap = await getDoc(memberRef);
+    if (!snap.exists()) {
+      setCurrentMember(null);
+      setCurrentRole(null);
+      return null;
     }
+
+    const member = snap.data() as Member;
+    setCurrentMember(member);
+    setCurrentRole(member.role);
+    return member;
   }
 
   async function signIn(email: string, password: string) {
@@ -347,6 +388,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     currentSchoolId,
     currentRole,
     emailVerified,
+    workspaceError,
     loading,
     signIn,
     signUp,
